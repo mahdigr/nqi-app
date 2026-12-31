@@ -1,0 +1,8 @@
+# NQI Meal Prep — reverse proxy Caddy.
+# La variable DOMAIN est fournie par docker-compose :
+#   - « :80 » (défaut)  -> HTTP simple, utile avant d'avoir un nom de domaine
+#   - « nqi.ma »        -> HTTPS automatique (certificat Let's Encrypt) + redirection HTTP -> HTTPS
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}
