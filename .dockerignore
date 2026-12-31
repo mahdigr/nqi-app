@@ -1,0 +1,22 @@
+# Dépendances et sorties de build locaux : tout est reconstruit dans l'image.
+node_modules
+.next
+uploads
+src/generated
+
+# Secrets : jamais dans l'image. Ils sont fournis au démarrage par Docker Compose.
+.env
+.env.*
+.env.example
+
+# Inutile à l'exécution / au build.
+.git
+.gitignore
+scripts
+tests
+vitest.config.ts
+eslint.config.*
+*.md
+Dockerfile
+docker-compose.yml
+Caddyfile

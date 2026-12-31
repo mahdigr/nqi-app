@@ -1,0 +1,377 @@
+// Schéma de base de données NQI — Meal Prep Casablanca
+// Tous les montants sont en centimes entiers (40 DH = 4000).
+// Aucune règle métier n'est codée en dur : prix, délais, zones et textes vivent en base.
+
+generator client {
+ provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  runtime  = "cloudflare"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Énumérations
+// ---------------------------------------------------------------------------
+
+enum AdminRole {
+  ADMIN
+  STAFF
+}
+
+enum OrderChannel {
+  SITE
+  MANUEL
+}
+
+enum OrderStatus {
+  NOUVELLE
+  CONFIRMEE
+  EN_PREPARATION
+  PRETE
+  EN_LIVRAISON
+  LIVREE
+  ANNULEE
+}
+
+enum ServiceSlot {
+  MIDI
+  SOIR
+}
+
+enum WhatsAppRole {
+  CUISINE
+  LIVREUR
+  GERANT
+}
+
+enum WhatsAppStatus {
+  EN_ATTENTE
+  ENVOYE
+  ECHEC
+  NON_CONFIGURE
+}
+
+enum OfferPriceMode {
+  FORFAIT
+  CALCULE
+}
+
+// ---------------------------------------------------------------------------
+// Admin
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String?
+  passwordHash String
+  role         AdminRole @default(ADMIN)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  statusChanges OrderStatusHistory[]
+}
+
+// ---------------------------------------------------------------------------
+// Réglages & contenu de la page
+// ---------------------------------------------------------------------------
+
+model Settings {
+  id              Int      @id @default(1)
+  basePriceCents  Int
+  maxSupplements  Int
+  cutoffMidi      String // "HH:MM" — heure limite (Casablanca) pour une livraison MIDI, la veille
+  cutoffSoir      String // "HH:MM" — heure limite (Casablanca) pour une livraison SOIR, le jour même
+  timezone        String
+  acceptingOrders Boolean  @default(true)
+  currency        String
+  instagramHandle String?
+  whatsappPublic  String?
+  deliveryNote    String?
+  updatedAt       DateTime @updatedAt
+}
+
+model ContentBlock {
+  key       String   @id
+  valueFr   String?  @db.Text
+  valueAr   String?  @db.Text
+  imageUrl  String?
+  updatedAt DateTime @updatedAt
+}
+
+model FaqItem {
+  id         String   @id @default(cuid())
+  questionFr String   @db.Text
+  questionAr String?  @db.Text
+  answerFr   String   @db.Text
+  answerAr   String?  @db.Text
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Carte (menu)
+// ---------------------------------------------------------------------------
+
+model Protein {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  family          String // "Poulet" | "Cheval" | "Bœuf" — sert au regroupement et aux offres
+  nameFr          String
+  nameAr          String?
+  descriptionFr   String?   @db.Text
+  descriptionAr   String?   @db.Text
+  imageUrl        String?
+  priceDeltaCents Int       @default(0)
+  isActive        Boolean   @default(true)
+  sortOrder       Int       @default(0)
+  archivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  orderItems OrderItem[]
+}
+
+model Carb {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  nameFr          String
+  nameAr          String?
+  descriptionFr   String?   @db.Text
+  descriptionAr   String?   @db.Text
+  imageUrl        String?
+  priceDeltaCents Int       @default(0)
+  isNoStarch      Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  sortOrder       Int       @default(0)
+  archivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  orderItems OrderItem[]
+}
+
+model Vegetable {
+  id         String    @id @default(cuid())
+  slug       String    @unique
+  nameFr     String
+  nameAr     String?
+  imageUrl   String?
+  isActive   Boolean   @default(true)
+  sortOrder  Int       @default(0)
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model Supplement {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  nameFr      String
+  nameAr      String?
+  descriptionFr String? @db.Text
+  descriptionAr String? @db.Text
+  imageUrl    String?
+  priceCents  Int
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  orderItemSupplements OrderItemSupplement[]
+}
+
+model Offer {
+  id               String         @id @default(cuid())
+  slug             String         @unique
+  titleFr          String
+  titleAr          String?
+  subtitleFr       String?
+  subtitleAr       String?
+  badge            String?
+  descriptionFr    String?        @db.Text
+  descriptionAr    String?        @db.Text
+  bullets          Json?
+  mealCount        Int
+  priceMode        OfferPriceMode @default(FORFAIT)
+  priceCents       Int?
+  includesDelivery Boolean        @default(false)
+  reservationNote  String?
+  imageUrl         String?
+  isActive         Boolean        @default(true)
+  sortOrder        Int            @default(0)
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  presets OfferPreset[]
+  orders  Order[]
+}
+
+model OfferPreset {
+  id       String @id @default(cuid())
+  offerId  String
+  offer    Offer  @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  family   String
+  count    Int
+  sortOrder Int   @default(0)
+}
+
+model DeliveryZone {
+  id             String    @id @default(cuid())
+  name           String
+  feeCents       Int
+  freeFromMeals  Int? // livraison offerte à partir de N repas (null = jamais)
+  note           String?
+  isActive       Boolean   @default(true)
+  sortOrder      Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  orders Order[]
+}
+
+// ---------------------------------------------------------------------------
+// Commandes
+// ---------------------------------------------------------------------------
+
+model Order {
+  id              String       @id @default(cuid())
+  orderNumber     Int          @unique @default(autoincrement())
+  publicToken     String       @unique
+  channel         OrderChannel @default(SITE)
+  status          OrderStatus  @default(NOUVELLE)
+
+  customerName    String
+  customerPhone   String
+  addressLine     String
+  zoneId          String?
+  zone            DeliveryZone? @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  zoneName        String
+  deliveryDate    DateTime     @db.Date
+  slot            ServiceSlot
+  note            String?      @db.Text
+
+  basePriceCents  Int
+  subtotalCents   Int
+  discountCents   Int          @default(0)
+  deliveryFeeCents Int
+  totalCents      Int
+  currency        String
+
+  offerId         String?
+  offer           Offer?       @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  offerTitle      String?
+  offerPriceCents Int?
+
+  pricingSnapshot Json
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  items           OrderItem[]
+  statusHistory   OrderStatusHistory[]
+  whatsappMessages WhatsAppMessage[]
+
+  @@index([deliveryDate, slot])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id                String @id @default(cuid())
+  orderId           String
+  order             Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  position          Int
+  quantity          Int
+
+  basePriceCents    Int
+  proteinId         String?
+  protein           Protein? @relation(fields: [proteinId], references: [id], onDelete: SetNull)
+  proteinName       String
+  proteinFamily     String?
+  proteinDeltaCents Int
+
+  carbId            String?
+  carb              Carb?   @relation(fields: [carbId], references: [id], onDelete: SetNull)
+  carbName          String
+  carbDeltaCents    Int
+  noStarch          Boolean  @default(false)
+
+  supplementsCents  Int      @default(0)
+  unitPriceCents    Int
+  lineTotalCents    Int
+  vegetables        Json // noms des légumes du jour, figés
+
+  supplements       OrderItemSupplement[]
+
+  @@index([orderId])
+}
+
+model OrderItemSupplement {
+  id             String  @id @default(cuid())
+  orderItemId    String
+  orderItem      OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  supplementId   String?
+  supplement     Supplement? @relation(fields: [supplementId], references: [id], onDelete: SetNull)
+  name           String
+  unitPriceCents Int
+  quantity       Int     @default(1)
+  lineTotalCents Int
+
+  @@index([orderItemId])
+}
+
+model OrderStatusHistory {
+  id            String       @id @default(cuid())
+  orderId       String
+  order         Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status        OrderStatus
+  note          String?
+  changedById   String?
+  changedBy     User?        @relation(fields: [changedById], references: [id], onDelete: SetNull)
+  changedByName String?
+  createdAt     DateTime     @default(now())
+
+  @@index([orderId])
+}
+
+model WhatsAppMessage {
+  id                String         @id @default(cuid())
+  orderId           String
+  order             Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  role              WhatsAppRole
+  recipientPhone    String
+  templateName      String
+  language          String         @default("fr")
+  variables         Json
+  status            WhatsAppStatus @default(EN_ATTENTE)
+  providerMessageId String?
+  errorCode         String?
+  errorMessage      String?        @db.Text
+  attempts          Int            @default(0)
+  lastAttemptAt     DateTime?
+  sentAt            DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([orderId])
+}
+
+model WhatsAppRecipient {
+  id           String       @id @default(cuid())
+  role         WhatsAppRole @unique
+  label        String
+  phone        String
+  templateName String
+  language     String       @default("fr")
+  isActive     Boolean      @default(true)
+  updatedAt    DateTime     @updatedAt
+}

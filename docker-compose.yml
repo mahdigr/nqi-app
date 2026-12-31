@@ -1,0 +1,106 @@
+# NQI Meal Prep — pile de production : PostgreSQL + application + Caddy (HTTPS)
+#
+# Utilisation (sur le VPS, dans le dossier du projet) :
+#   cp .env.example .env      puis remplir les valeurs
+#   docker compose up -d --build
+#
+# Le service `migrate` applique les migrations Prisma puis insère les données de
+# départ (seed idempotent) à chaque démarrage de la pile.
+
+services:
+  # -------------------------------------------------------------------------
+  # Base de données PostgreSQL 18
+  # -------------------------------------------------------------------------
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nqi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseigne POSTGRES_PASSWORD dans .env (lettres et chiffres uniquement)}
+      POSTGRES_DB: nqi
+    volumes:
+      # Depuis PostgreSQL 18, les données vivent dans /var/lib/postgresql/18/docker :
+      # on monte donc le volume un niveau au-dessus (/var/lib/postgresql).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nqi -d nqi"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # -------------------------------------------------------------------------
+  # Migrations + seed (s'exécute une fois puis s'arrête)
+  # -------------------------------------------------------------------------
+  migrate:
+    build:
+      context: .
+      target: tools
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://nqi:${POSTGRES_PASSWORD}@db:5432/nqi?schema=public
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@nqi.ma}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Renseigne ADMIN_PASSWORD dans .env}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # -------------------------------------------------------------------------
+  # Application Next.js (non exposée directement : passe par Caddy)
+  # -------------------------------------------------------------------------
+  app:
+    build:
+      context: .
+      target: runner
+      args:
+        # Fixé au moment du build (utilisé pour les balises SEO / Open Graph).
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://nqi:${POSTGRES_PASSWORD}@db:5432/nqi?schema=public
+      AUTH_SECRET: ${AUTH_SECRET:?Renseigne AUTH_SECRET dans .env (openssl rand -base64 32)}
+      AUTH_TRUST_HOST: "true"
+      UPLOAD_DIR: /app/uploads
+      # WhatsApp Cloud API : laisser vides tant que les modèles ne sont pas prêts.
+      # L'application fonctionne sans ces clés (messages au statut « Non configuré »).
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v23.0}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+    volumes:
+      # Photos envoyées depuis l'admin (servies par /api/uploads/...).
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - "3000"
+
+  # -------------------------------------------------------------------------
+  # Caddy : reverse proxy + HTTPS automatique (Let's Encrypt)
+  # -------------------------------------------------------------------------
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      # Sans domaine (valeur par défaut « :80 ») : répond en HTTP sur le port 80.
+      # Avec un domaine (ex. DOMAIN=nqi.ma) : Caddy obtient le certificat HTTPS tout seul.
+      DOMAIN: ${DOMAIN:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:
